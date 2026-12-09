@@ -1,0 +1,62 @@
+# Copia de petronio2nd/workflows/segredos.yml (repo publico nao chama workflow privado).
+# Varredura de segredos (gitleaks, binario oficial; sem licenca, sem acao de terceiros)
+# e de arquivo grande rastreado. Modelo base: vale para todo repositorio.
+name: segredos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  HISTORICO: "true"
+  LIMITE_MB: "5"
+  GITLEAKS_VERSAO: "8.30.1"
+
+permissions:
+  contents: read
+
+jobs:
+  segredos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ env.HISTORICO == 'true' && '0' || '1' }}
+
+      - name: Instalar gitleaks
+        env:
+          V: ${{ env.GITLEAKS_VERSAO }}
+        run: |
+          curl -sSfL -o /tmp/gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
+          tar -xzf /tmp/gl.tgz -C /tmp gitleaks
+          /tmp/gitleaks version
+
+      - name: Varrer segredos
+        env:
+          HIST: ${{ env.HISTORICO }}
+        run: |
+          if [ "$HIST" = "true" ]; then
+            /tmp/gitleaks git --redact --verbose --exit-code 1 .
+          else
+            /tmp/gitleaks dir --redact --verbose --exit-code 1 .
+          fi
+
+      - name: Arquivo grande rastreado
+        if: ${{ env.LIMITE_MB != '0' }}
+        env:
+          LIMITE: ${{ env.LIMITE_MB }}
+        run: |
+          max=$((LIMITE * 1024 * 1024))
+          achou=0
+          while IFS= read -r -d '' f; do
+            [ -f "$f" ] || continue
+            t=$(stat -c %s "$f")
+            if [ "$t" -gt "$max" ]; then
+              echo "::error file=$f::arquivo de $((t / 1024 / 1024)) MB passa do limite de ${LIMITE} MB"
+              achou=1
+            fi
+          done < <(git ls-files -z)
+          exit $achou
